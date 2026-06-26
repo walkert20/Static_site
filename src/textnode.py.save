@@ -1,0 +1,207 @@
+from enum import Enum
+from htmlnode import LeafNode, ParentNode
+import copy
+import re
+
+class TextType(Enum):
+	PLAIN = "Plain"
+	BOLD = "Bold text"
+	ITALIC = "Italic text"
+	CODE = "Code text"
+	LINK = "Link"
+	IMAGE = "Image"
+
+class BlockType(Enum):
+	PARAGRAPH = "Paragraph"
+	HEADING = "Heading"
+	CODE = "Code"
+	QUOTE = "Quote"
+	UNORDERED_LIST = "Unordered list"
+	ORDERED_LIST = "Ordered list"
+
+class TextNode:
+	def __init__(self, text, text_type, url=None):
+		self.text = text
+		self.text_type = text_type
+		self.url = url
+
+	def __eq__(self, other):
+		if self.text != other.text:
+			return False
+		if self.text_type != other.text_type:
+			return False
+		if self.url != other.url:
+			return False
+		return True
+
+	def __repr__(self):
+		return f"TextNode({self.text}, {self.text_type}, {self.url})"
+
+def text_node_to_html_node(text_node: TextNode) -> LeafNode:
+	if text_node.text_type == TextType.PLAIN:
+		temp = LeafNode(None, text_node.text)
+		return temp
+	if text_node.text_type == TextType.BOLD:
+		temp = LeafNode("b", text_node.text)
+		return temp
+	if text_node.text_type == TextType.ITALIC:
+		temp = LeafNode("i", text_node.text)
+		return temp
+	if text_node.text_type == TextType.CODE:
+		temp = LeafNode("code", text_node.text)
+		return temp
+	if text_node.text_type == TextType.LINK:
+		temp = LeafNode("a", text_node.text, {"href": text_node.url})
+		return temp
+	if text_node.text_type == TextType.IMAGE:
+		temp = LeafNode("img", "", {"src": text_node.url, "alt":text_node.text})
+		return temp
+	raise ValueError(f"invalid text type: {text_node.text_type}")
+
+def split_nodes_delimiter(old_nodes: list[TextNode], delimiter: str, text_type: TextType) -> list[TextNode]:
+	new_nodes = []
+	for node in old_nodes:
+		if node.text_type != TextType.PLAIN:
+			new_nodes.append(node)
+			continue
+		if (node.text.count(delimiter) % 2) != 0:
+			raise Exception("Invalid Markdown syntax.")
+		parts = node.text.split(delimiter)
+		for j, part in enumerate(parts):
+			if part == "":
+				continue
+			if j%2 == 0:
+				new_nodes.append(TextNode(part, TextType.PLAIN))
+			else:
+				new_nodes.append(TextNode(part, text_type))
+	return new_nodes
+
+def extract_markdown_images(text):
+	matches = re.findall(r"!\[([^\[\]]*)\]\(([^\(\)]*)\)", text)
+	return matches
+
+def extract_markdown_links(text):
+	matches = re.findall(r"(?<!!)\[([^\[\]]*)\]\(([^\(\)]*)\)", text)
+	return matches
+
+def split_nodes_image(old_nodes: list[TextNode]) -> list[TextNode]:
+	new_nodes = []
+	for node in old_nodes:
+		if node.text_type != TextType.PLAIN:
+			new_nodes.append(node)
+			continue
+		remaining_text = node.text
+		parts = extract_markdown_images(node.text)
+		for part in parts:
+			sections = remaining_text.split(f"![{part[0]}]({part[1]})", 1)
+			if sections[0] != "":
+				new_nodes.append(TextNode(sections[0], TextType.PLAIN))
+			new_nodes.append(TextNode(part[0], TextType.IMAGE, part[1]))
+			remaining_text = sections[1]
+		if remaining_text != "":
+			new_nodes.append(TextNode(remaining_text, TextType.PLAIN))
+	return new_nodes
+
+def split_nodes_link(old_nodes: list[TextNode]) -> list[TextNode]:
+	new_nodes = []
+	for node in old_nodes:
+		if node.text_type != TextType.PLAIN:
+			new_nodes.append(node)
+			continue
+		remaining_text = node.text
+		parts = extract_markdown_links(node.text)
+		for part in parts:
+			sections = remaining_text.split(f"[{part[0]}]({part[1]})", 1)
+			if sections[0] != "":
+				new_nodes.append(TextNode(sections[0], TextType.PLAIN))
+			new_nodes.append(TextNode(part[0], TextType.LINK, part[1]))
+			remaining_text = sections[1]
+		if remaining_text != "":
+			new_nodes.append(TextNode(remaining_text, TextType.PLAIN))
+	return new_nodes
+
+def text_to_textnodes(text):
+	temp = [TextNode(text, TextType.PLAIN)]
+	temp = split_nodes_delimiter(temp, "**", TextType.BOLD)
+	temp = split_nodes_delimiter(temp, "_", TextType.ITALIC)
+	temp = split_nodes_delimiter(temp, "`", TextType.CODE)
+	temp = split_nodes_image(temp)
+	temp = split_nodes_link(temp)
+	return temp
+
+def markdown_to_blocks(markdown):
+	temp = []
+	matches = markdown.split("\n\n")
+	for match in matches:
+		match = match.strip()
+		if match != "":
+			temp.append(match)
+	return temp
+
+
+def block_to_block_type(markdown):
+	if markdown.startswith(("# ", "## ", "### ", "#### ", "##### ", "###### ")):
+		return BlockType.HEADING
+
+	lines = markdown.split("\n")
+	if len(lines) > 1 and lines[0].startswith("```") and lines[-1].startswith("```"):
+		return BlockType.CODE
+
+	if markdown.startswith(">"):
+		for line in lines:
+			if not line.startswith(">"):
+				return BlockType.PARAGRAPH
+		return BlockType.QUOTE
+
+	if markdown.startswith("- "):
+		for line in lines:
+			if not line.startswith("- "):
+				return BlockType.PARAGRAPH
+		return BlockType.UNORDERED_LIST
+
+	if markdown.startswith("1. "):
+		i = 1
+		for line in lines:
+			if not line.startswith(f"{i}. "):
+				return BlockType.PARAGRAPH
+			i += 1
+		return BlockType.ORDERED_LIST
+
+	return BlockType.PARAGRAPH
+
+def markdown_to_html_node(markdown):
+	div = []
+	blocks = markdown_to_blocks(markdown)
+	for block in blocks:
+		type = block_to_block_type(block)
+		block_node = HTMLNode(type_to_tag(type), block)
+		if type == BlockType.CODE:
+			text = block[3:-3].lstrip("\n")
+			text_node = TextNode(text, TextType.PLAIN)
+			raw_node = text_node_to_html_node(text_node)
+			parent_node = ParentNode("code", [raw_node])
+			grandparent_node = ParentNode("pre", [parent_node])
+
+		else:
+			block_node.children = text_to_children(block)
+		
+
+def text_to_children(text):
+		temp = text_to_textnodes(text)
+		for i in temp:
+			i = text_node_to_html_node(i)
+		return temp
+
+def type_to_tag(type):
+	if type == BlockType.PARAGRAPH:
+		return "<p>"
+	if type == BlockType.HEADING:
+		return "<h1>"
+	if type == BlockType.CODE:
+		return "<pre><code>"
+	if type == BlockType.QUOTE:
+		return "<blockquote>"
+	if type == BlockType.UNORDERED_LIST:
+		return "<ul><li>"
+	if type == BlockType.ORDERED_LIST:
+		return "<ol><li>"
