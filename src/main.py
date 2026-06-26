@@ -1,18 +1,24 @@
 from textnode import *
 import os
 import shutil
-
+import sys
 
 print("Hello World")
+#http://localhost:8888
+
+basepath = "/"
+if len(sys.argv) > 1:
+	basepath = sys.argv[1]
+
 
 def main():
 	temp = TextNode("This is some anchor text", "link", "https://www.boot.dev")
 
 	print (temp.__repr__())
-	if os.path.exists("./public"):
-		shutil.rmtree("./public")
-	copy_contents("static", "public")
-	generate_pages_recursive("content", "template.html", "public")
+	if os.path.exists("./docs"):
+		shutil.rmtree("./docs")
+	copy_contents("static", "docs")
+	generate_pages_recursive("content", "template.html", "docs", basepath)
 
 def copy_contents(source_dir, destination_dir):
 	if not (os.path.exists(source_dir)):
